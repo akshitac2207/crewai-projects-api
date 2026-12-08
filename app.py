@@ -10,6 +10,7 @@ import os
 import re
 import json
 import time
+import threading
 from dotenv import load_dotenv
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException
@@ -670,11 +671,16 @@ class AgentOutput(BaseModel):
     output: str
 
 
+# Agents are shared, so requests take turns (also keeps us under Groq's free-tier limit)
+agent_lock = threading.Lock()
+
+
 def run_agent(func, text: str) -> AgentOutput:
     if not text or not text.strip():
         raise HTTPException(status_code=400, detail="'input' must not be empty")
     try:
-        return AgentOutput(output=func(text.strip()))
+        with agent_lock:
+            return AgentOutput(output=func(text.strip()))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Agent failed: {str(e)[:500]}")
 
