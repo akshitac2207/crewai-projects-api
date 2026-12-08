@@ -31,7 +31,8 @@ os.environ.setdefault("OTEL_SDK_DISABLED", "true")
 llm = LLM(
     model=os.getenv("GROQ_MODEL", "groq/openai/gpt-oss-120b"),
     api_key=os.getenv("GROQ_API_KEY"),
-    temperature=0.3
+    temperature=0.3,
+    num_retries=5          # wait and retry when Groq's free-tier rate limit is hit
 )
 
 search_tool = SerperDevTool()
@@ -49,7 +50,6 @@ researcher = Agent(
         "You are an expert researcher. You collect key facts, trends, "
         "examples, and references from reliable sources."
     ),
-    tools=[search_tool],
     llm=llm,
     verbose=True
 )
@@ -88,12 +88,23 @@ editor = Agent(
 )
 
 
+def web_search(topic: str) -> str:
+    """Runs the Serper web search directly (more reliable than letting the model call the tool)."""
+    try:
+        return str(search_tool.run(search_query=topic))[:4000]
+    except Exception as e:
+        return f"(Web search unavailable: {e}. Use your own knowledge.)"
+
+
 def build_blog_crew(topic: str):
+    search_results = web_search(topic)
+
     research_task = Task(
         description=(
             f"Research the topic: {topic}. "
             "Collect important facts, use cases, beginner-friendly examples, "
-            "and useful references."
+            "and useful references.\n\n"
+            f"WEB SEARCH RESULTS (from Serper):\n{search_results}"
         ),
         expected_output=(
             "A structured research summary with key facts, examples, "
