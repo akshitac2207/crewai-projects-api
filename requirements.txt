@@ -1,0 +1,5 @@
+crewai[litellm]==1.15.1
+crewai-tools==1.15.1
+fastapi
+uvicorn
+python-dotenv
