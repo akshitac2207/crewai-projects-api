@@ -9,6 +9,7 @@
 import os
 import re
 import json
+import time
 from dotenv import load_dotenv
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException
@@ -31,9 +32,31 @@ os.environ.setdefault("OTEL_SDK_DISABLED", "true")
 llm = LLM(
     model=os.getenv("GROQ_MODEL", "groq/openai/gpt-oss-120b"),
     api_key=os.getenv("GROQ_API_KEY"),
-    temperature=0.3,
-    num_retries=5          # wait and retry when Groq's free-tier rate limit is hit
+    temperature=0.3
 )
+
+
+# ✅ Groq free tier allows ~8000 tokens per minute. When the limit is hit,
+# wait as long as Groq asks ("try again in Xs") and continue the same step.
+_original_llm_call = LLM.call
+
+
+def _call_with_rate_limit_wait(self, *args, **kwargs):
+    for attempt in range(6):
+        try:
+            return _original_llm_call(self, *args, **kwargs)
+        except Exception as e:
+            message = str(e)
+            if "rate limit" not in message.lower() and "ratelimit" not in message.lower():
+                raise
+            match = re.search(r"try again in ([\d.]+)s", message)
+            wait_seconds = float(match.group(1)) + 2 if match else 30
+            print(f"⏳ Groq rate limit reached, waiting {wait_seconds:.0f}s (attempt {attempt + 1})")
+            time.sleep(min(wait_seconds, 65))
+    return _original_llm_call(self, *args, **kwargs)
+
+
+LLM.call = _call_with_rate_limit_wait
 
 search_tool = SerperDevTool()
 
@@ -91,7 +114,7 @@ editor = Agent(
 def web_search(topic: str) -> str:
     """Runs the Serper web search directly (more reliable than letting the model call the tool)."""
     try:
-        return str(search_tool.run(search_query=topic))[:4000]
+        return str(search_tool.run(search_query=topic))[:2500]
     except Exception as e:
         return f"(Web search unavailable: {e}. Use your own knowledge.)"
 
